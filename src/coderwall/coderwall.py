@@ -1,35 +1,66 @@
 import json
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import urlopen
 
 from errbot import BotPlugin, botcmd
 
-USER = """
-        User: %(username)s
-        Name: %(name)s
-        Team: %(team)s
-    location: %(location)s
-endorsements: %(endorsements)s
+CODERWALL_API_URL = "https://coderwall.com/{username}.json"
+REQUEST_TIMEOUT = 10
+
+USER_TEMPLATE = """
+        User: {username}
+        Name: {name}
+        Team: {team}
+    location: {location}
+endorsements: {endorsements}
 """
-BADGE = "%(name)20s -- %(description)s -- %(badge)s"
+BADGE_TEMPLATE = "{name:>20} -- {description} -- {badge}"
 
 
 class Coderwall(BotPlugin):
     @botcmd
-    def coderwall(self, mess, args):
-        """Shows the badges of a coderwall user
+    def coderwall(self, mess, args: str) -> str:
+        """Shows the badges of a coderwall user.
+
         Example: !coderwall gbin
         """
-        if not args:
-            return "Am I supposed to guess the username?..."
-        response = None
         username = args.strip()
+        if not username:
+            return "Am I supposed to guess the username?..."
+
+        url = CODERWALL_API_URL.format(username=quote(username, safe=""))
         try:
-            content = urlopen(f"http://coderwall.com/{username}.json")
-            results = json.loads(content.read().decode())
-            for badge in results["badges"]:
-                self.send(mess.frm, BADGE % badge)
-            response = USER % results
-        except HTTPError:
-            response = "User not found."
-        return response
+            with urlopen(url, timeout=REQUEST_TIMEOUT) as response:
+                results = json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            if exc.code == 404:
+                return "User not found."
+            return f"Error fetching Coderwall profile (HTTP {exc.code})."
+        except (URLError, TimeoutError) as exc:
+            reason = getattr(exc, "reason", exc)
+            return f"Unable to reach Coderwall: {reason}"
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return "Received an invalid response from Coderwall."
+
+        if not isinstance(results, dict):
+            return "Received an invalid response from Coderwall."
+
+        for badge in results.get("badges") or []:
+            if isinstance(badge, dict):
+                self.send(
+                    mess.frm,
+                    BADGE_TEMPLATE.format(
+                        name=badge.get("name") or "",
+                        description=badge.get("description") or "",
+                        badge=badge.get("badge") or "",
+                    ),
+                )
+
+        return USER_TEMPLATE.format(
+            username=results.get("username", username),
+            name=results.get("name"),
+            team=results.get("team"),
+            location=results.get("location"),
+            endorsements=results.get("endorsements"),
+        )
