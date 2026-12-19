@@ -2,8 +2,11 @@
 Name = Coderwall
 Module = coderwall
 
-[Python]
-Version = 2+
-
 [Documentation]
 Description = What are the achievements of this individual?
+
+[Python]
+Version = 3
+
+[Errbot]
+min = 6.1.0
